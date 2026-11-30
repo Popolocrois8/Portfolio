@@ -12,27 +12,27 @@ const SOCIAL_LINKS: SocialLink[] = [
   {
     id: "instagram",
     name: "Instagram",
-    url: "https://instagram.com",
+    url: "https://www.instagram.com/crashoutville_resident/",
   },
   {
     id: "twitch",
     name: "Twitch",
-    url: "https://twitch.tv",
+    url: "https://www.twitch.tv/ainyan88",
   },
   {
     id: "tiktok",
     name: "TikTok",
-    url: "https://tiktok.com",
+    url: "https://www.tiktok.com/@sanposhitai",
   },
   {
     id: "youtube",
     name: "YouTube",
-    url: "https://youtube.com",
+    url: "https://www.youtube.com/@Crashoutville_Resident",
   },
   {
     id: "linkedin",
     name: "LinkedIn",
-    url: "https://linkedin.com",
+    url: "https://www.linkedin.com/in/manqeem/",
   },
 ];
 
@@ -188,7 +188,7 @@ export default function SocialsCard() {
               href={link.url}
               target="_blank"
               rel="noopener noreferrer"
-              className={`bento-surface group/link flex items-center justify-between rounded-xl border border-[var(--bento-border-soft)] bg-[var(--bento-surface)] p-3 transition-colors duration-300 hover:border-[var(--bento-accent)] hover:bg-[var(--bento-pill-bg)] ${
+              className={`bento-surface group/link flex items-center justify-between rounded-xl border border-[var(--bento-border-soft)] bg-[var(--bento-surface)] p-3 transition-colors duration-300 hover:border-[var(--bento-accent)] hover:bg-[var(--bento-pill-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bento-accent)] focus-visible:border-[var(--bento-accent)] focus-visible:bg-[var(--bento-pill-bg)] ${
                 index === SOCIAL_LINKS.length - 1 ? "sm:col-span-2" : ""
               }`}
             >
