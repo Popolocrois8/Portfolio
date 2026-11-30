@@ -261,13 +261,10 @@ export default function MediaPage() {
                       >
                         {item.kind === "video" ? (
                           <>
-                            <MorphingDialogVideo
-                              src={item.src}
-                              poster={item.poster}
-                              ariaLabel={item.title}
-                              muted
-                              loop
-                              preload="none"
+                            <MorphingDialogImage
+                              src={item.thumbSrc}
+                              alt={item.caption || item.title}
+                              loading="lazy"
                               style={{ borderRadius: "16px" }}
                               className="h-full w-full bg-black/40 object-cover shadow-[0_14px_34px_-12px_rgba(12,8,20,0.55)] ring-1 ring-white/15 transition-[box-shadow,filter] duration-300 group-hover:brightness-[1.04] group-hover:shadow-[0_20px_42px_-12px_rgba(12,8,20,0.72)] group-hover:ring-white/35"
                             />
@@ -286,8 +283,9 @@ export default function MediaPage() {
                           </>
                         ) : (
                           <MorphingDialogImage
-                            src={item.src}
+                            src={item.thumbSrc}
                             alt={item.caption || item.title}
+                            loading="lazy"
                             style={{ borderRadius: "16px" }}
                             className="h-full w-full object-cover shadow-[0_14px_34px_-12px_rgba(12,8,20,0.55)] ring-1 ring-white/15 transition-[box-shadow,filter] duration-300 group-hover:brightness-[1.04] group-hover:shadow-[0_20px_42px_-12px_rgba(12,8,20,0.72)] group-hover:ring-white/35"
                           />
@@ -306,8 +304,8 @@ export default function MediaPage() {
                                 controls
                                 autoPlay
                                 muted={false}
-                                loop
-                                preload="auto"
+                                loop={false}
+                                preload="metadata"
                                 style={{ borderRadius: "16px" }}
                                 className="max-h-[68vh] w-auto max-w-full bg-black object-contain shadow-[0_28px_70px_-16px_rgba(0,0,0,0.8)] ring-1 ring-white/15"
                               />

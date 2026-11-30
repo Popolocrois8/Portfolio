@@ -241,7 +241,7 @@ export function MorphingDialogImage({
       loading={loading}
       decoding="async"
       className={cn(className)}
-      layoutId={`dialog-img-${uniqueId}`}
+      layoutId={`dialog-media-${uniqueId}`}
       style={style}
     />
   );
@@ -269,13 +269,26 @@ export function MorphingDialogVideo({
   controls = false,
   autoPlay = false,
   muted = true,
-  loop = true,
+  loop = false,
   preload = "metadata",
 }: MorphingDialogVideoProps) {
   const { uniqueId } = useMorphingDialog();
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  // Immediately abort any in-flight video range download when closed/unmounted
+  useEffect(() => {
+    const videoEl = videoRef.current;
+    return () => {
+      if (!videoEl) return;
+      videoEl.pause();
+      videoEl.removeAttribute("src");
+      videoEl.load();
+    };
+  }, []);
 
   return (
     <motion.video
+      ref={videoRef}
       src={src}
       poster={poster}
       aria-label={ariaLabel}
@@ -286,7 +299,7 @@ export function MorphingDialogVideo({
       playsInline
       preload={preload}
       className={cn(className)}
-      layoutId={`dialog-video-${uniqueId}`}
+      layoutId={`dialog-media-${uniqueId}`}
       style={style}
     />
   );

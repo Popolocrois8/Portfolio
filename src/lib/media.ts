@@ -5,7 +5,10 @@ export interface ArchiveMediaEntry {
   title: string;
   caption: string;
   kind: MediaKind;
+  /** Full-resolution media URL (loaded only when expanded in the lightbox) */
   src: string;
+  /** Lightweight grid/preview image URL */
+  thumbSrc: string;
   poster?: string;
   width: number;
   height: number;
@@ -24,6 +27,9 @@ export const CLOUDINARY_VIDEO_TAGS = [
   "meme",
 ] as const;
 export const CLOUDINARY_TAGS = CLOUDINARY_VIDEO_TAGS;
+
+const CLOUDINARY_LIST_TTL_MS = 10 * 60 * 1000;
+const SESSION_CACHE_PREFIX = "cld_list_v1:";
 
 interface CloudinaryListResource {
   public_id: string;
@@ -45,6 +51,11 @@ interface CloudinaryListResource {
 
 interface CloudinaryListResponse {
   resources?: CloudinaryListResource[];
+}
+
+interface SessionCachedList {
+  expiresAt: number;
+  resources: CloudinaryListResource[];
 }
 
 function encodePublicId(publicId: string): string {
@@ -70,9 +81,20 @@ export function buildCloudinaryMediaUrl(
 ): string {
   const resourceType = kind === "video" ? "video" : "image";
   const transforms =
-    kind === "video" ? "f_auto,q_auto" : `f_auto,q_auto,w_${imageWidth}`;
+    kind === "video"
+      ? "f_auto,q_auto:good,c_limit,h_1080"
+      : `f_auto,q_auto,c_limit,w_${imageWidth}`;
   const versionSegment = version ? `v${version}/` : "";
   return `https://res.cloudinary.com/${cloudName}/${resourceType}/upload/${transforms}/${versionSegment}${encodePublicId(publicId)}`;
+}
+
+export function buildCloudinaryMarqueePhotoUrl(
+  publicId: string,
+  version?: number,
+  cloudName = CLOUDINARY_CLOUD_NAME
+): string {
+  const versionSegment = version ? `v${version}/` : "";
+  return `https://res.cloudinary.com/${cloudName}/image/upload/c_fill,g_auto,w_400,h_240,f_auto,q_auto:good/${versionSegment}${encodePublicId(publicId)}`;
 }
 
 function normalizeStartOffset(rawOffset: string): string {
@@ -93,11 +115,12 @@ export function buildCloudinaryVideoPoster(
   publicId: string,
   version?: number,
   cloudName = CLOUDINARY_CLOUD_NAME,
-  startOffset = "0"
+  startOffset = "0",
+  width = 800
 ): string {
   const versionSegment = version ? `v${version}/` : "";
   const normalizedOffset = normalizeStartOffset(startOffset);
-  return `https://res.cloudinary.com/${cloudName}/video/upload/so_${encodeURIComponent(normalizedOffset)},f_auto,q_auto,w_1200/${versionSegment}${encodePublicId(publicId)}.jpg`;
+  return `https://res.cloudinary.com/${cloudName}/video/upload/so_${encodeURIComponent(normalizedOffset)},f_auto,q_auto:good,c_limit,w_${width}/${versionSegment}${encodePublicId(publicId)}.jpg`;
 }
 
 function resolveVideoPoster(
@@ -111,7 +134,13 @@ function resolveVideoPoster(
     if (/^https?:\/\//i.test(customPoster)) {
       return customPoster;
     }
-    return buildCloudinaryMediaUrl(customPoster, "photo", undefined, cloudName);
+    return buildCloudinaryMediaUrl(
+      customPoster,
+      "photo",
+      undefined,
+      cloudName,
+      800
+    );
   }
 
   const customOffset =
@@ -132,8 +161,9 @@ function mapCloudinaryResource(
   resource: CloudinaryListResource,
   kind: MediaKind,
   cloudName: string,
-  imageWidth = 1600
+  options?: { imageWidth?: number; marqueeCrop?: boolean }
 ): ArchiveMediaEntry {
+  const imageWidth = options?.imageWidth ?? 1600;
   const custom = resource.context?.custom;
   const rawTitle = custom?.title?.trim() || custom?.caption?.trim();
   const title = rawTitle || humanizePublicId(resource.public_id);
@@ -166,20 +196,34 @@ function mapCloudinaryResource(
   const parsedOrder = rawOrder ? Number(rawOrder) : NaN;
   const order = Number.isFinite(parsedOrder) ? parsedOrder : undefined;
 
+  const poster =
+    kind === "video" ? resolveVideoPoster(resource, cloudName) : undefined;
+
+  const src =
+    kind === "photo" && options?.marqueeCrop
+      ? buildCloudinaryMarqueePhotoUrl(
+          resource.public_id,
+          resource.version,
+          cloudName
+        )
+      : buildCloudinaryMediaUrl(
+          resource.public_id,
+          kind,
+          resource.version,
+          cloudName,
+          imageWidth
+        );
+
+  const thumbSrc = kind === "video" ? (poster ?? src) : src;
+
   return {
     id: `${kind}:${resource.public_id}`,
     title,
     caption,
     kind,
-    src: buildCloudinaryMediaUrl(
-      resource.public_id,
-      kind,
-      resource.version,
-      cloudName,
-      imageWidth
-    ),
-    poster:
-      kind === "video" ? resolveVideoPoster(resource, cloudName) : undefined,
+    src,
+    thumbSrc,
+    poster,
     width,
     height,
     aspectRatio,
@@ -188,10 +232,68 @@ function mapCloudinaryResource(
   };
 }
 
-const rawResourceListCache = new Map<string, Promise<CloudinaryListResource[]>>();
+const rawResourceListCache = new Map<
+  string,
+  Promise<CloudinaryListResource[]>
+>();
+
+function readSessionCachedList(
+  cacheKey: string
+): CloudinaryListResource[] | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(
+      `${SESSION_CACHE_PREFIX}${cacheKey}`
+    );
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SessionCachedList;
+    if (
+      !parsed ||
+      typeof parsed.expiresAt !== "number" ||
+      !Array.isArray(parsed.resources) ||
+      Date.now() > parsed.expiresAt
+    ) {
+      window.sessionStorage.removeItem(`${SESSION_CACHE_PREFIX}${cacheKey}`);
+      return null;
+    }
+    return parsed.resources;
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionCachedList(
+  cacheKey: string,
+  resources: CloudinaryListResource[]
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    const payload: SessionCachedList = {
+      expiresAt: Date.now() + CLOUDINARY_LIST_TTL_MS,
+      resources,
+    };
+    window.sessionStorage.setItem(
+      `${SESSION_CACHE_PREFIX}${cacheKey}`,
+      JSON.stringify(payload)
+    );
+  } catch {
+    // Ignore storage quota / private-mode restrictions
+  }
+}
 
 export function clearCloudinaryMediaCache(): void {
   rawResourceListCache.clear();
+  if (typeof window === "undefined") return;
+  try {
+    for (let i = window.sessionStorage.length - 1; i >= 0; i--) {
+      const key = window.sessionStorage.key(i);
+      if (key?.startsWith(SESSION_CACHE_PREFIX)) {
+        window.sessionStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
 }
 
 async function fetchRawResourceList(
@@ -205,12 +307,20 @@ async function fetchRawResourceList(
     return cached;
   }
 
+  const sessionCached = readSessionCachedList(cacheKey);
+  if (sessionCached) {
+    const resolved = Promise.resolve(sessionCached);
+    rawResourceListCache.set(cacheKey, resolved);
+    return resolved;
+  }
+
   const request = (async () => {
     const url = `https://res.cloudinary.com/${encodeURIComponent(cloudName)}/${resourceType}/list/${encodeURIComponent(tag)}.json`;
     const response = await fetch(url);
 
     // Cloudinary returns 404 when zero assets of that type carry the tag
     if (response.status === 404) {
+      writeSessionCachedList(cacheKey, []);
       return [];
     }
 
@@ -227,7 +337,9 @@ async function fetchRawResourceList(
     }
 
     const data = (await response.json()) as CloudinaryListResponse;
-    return Array.isArray(data.resources) ? data.resources : [];
+    const resources = Array.isArray(data.resources) ? data.resources : [];
+    writeSessionCachedList(cacheKey, resources);
+    return resources;
   })();
 
   rawResourceListCache.set(cacheKey, request);
@@ -245,7 +357,7 @@ async function fetchResourceListByType(
   cloudName: string,
   tag: string,
   signal?: AbortSignal,
-  imageWidth = 1600
+  options?: { imageWidth?: number; marqueeCrop?: boolean }
 ): Promise<ArchiveMediaEntry[]> {
   const resources = await fetchRawResourceList(resourceType, cloudName, tag);
   if (signal?.aborted) {
@@ -253,7 +365,7 @@ async function fetchResourceListByType(
   }
   const kind: MediaKind = resourceType === "video" ? "video" : "photo";
   return resources.map((item) =>
-    mapCloudinaryResource(item, kind, cloudName, imageWidth)
+    mapCloudinaryResource(item, kind, cloudName, options)
   );
 }
 
@@ -279,13 +391,16 @@ export async function fetchCloudinaryTaggedPhotos(
   cloudName = CLOUDINARY_CLOUD_NAME,
   tag?: string,
   signal?: AbortSignal,
-  imageWidth = 640
+  options?: { imageWidth?: number; marqueeCrop?: boolean }
 ): Promise<ArchiveMediaEntry[]> {
   const imageTags = tag ? [tag] : [...CLOUDINARY_IMAGE_TAGS];
 
   const photoBatches = await Promise.all(
     imageTags.map((t) =>
-      fetchResourceListByType("image", cloudName, t, signal, imageWidth)
+      fetchResourceListByType("image", cloudName, t, signal, {
+        imageWidth: options?.imageWidth ?? 800,
+        marqueeCrop: options?.marqueeCrop ?? true,
+      })
     )
   );
 

@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { useSkyTheme } from "../pixel/SceneTransitionManager";
 import { Marquee } from "../ui/marquee";
 import {
@@ -9,7 +15,7 @@ import {
   type ArchiveMediaEntry,
 } from "@/lib/media";
 
-const MAX_MARQUEE_PHOTOS = 16;
+const MAX_MARQUEE_PHOTOS = 10;
 const SKELETON_TILES = [0, 1, 2, 3];
 
 function MarqueePhotoTile({ item }: { item: ArchiveMediaEntry }) {
@@ -17,9 +23,9 @@ function MarqueePhotoTile({ item }: { item: ArchiveMediaEntry }) {
     <div className="relative h-24 w-40 shrink-0 overflow-hidden rounded-xl border border-[var(--bento-border-soft)] bg-[var(--bento-surface)] shadow-[0_6px_14px_-6px_var(--bento-shadow-color)] transition-colors duration-700 sm:h-28 sm:w-48">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
-        src={item.src}
+        src={item.thumbSrc}
         alt={item.caption || item.title}
-        loading="eager"
+        loading="lazy"
         decoding="async"
         draggable={false}
         className="pointer-events-none h-full w-full select-none object-cover object-center"
@@ -43,14 +49,42 @@ function MarqueeSkeletonRow() {
 
 export default function MediaShowcaseCard() {
   const { triggerPixelTransition } = useSkyTheme();
+  const cardRef = useRef<HTMLButtonElement | null>(null);
+  const [shouldLoad, setShouldLoad] = useState<boolean>(false);
   const [photos, setPhotos] = useState<ArchiveMediaEntry[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [hasError, setHasError] = useState<boolean>(false);
 
+  // Defer Cloudinary marquee fetches until the card approaches the viewport
   useEffect(() => {
+    if (shouldLoad) return;
+    const node = cardRef.current;
+    if (!node || typeof IntersectionObserver === "undefined") {
+      const id = window.requestAnimationFrame(() => setShouldLoad(true));
+      return () => window.cancelAnimationFrame(id);
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setShouldLoad(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "250px" }
+    );
+
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [shouldLoad]);
+
+  useEffect(() => {
+    if (!shouldLoad) return;
     const controller = new AbortController();
 
-    fetchCloudinaryTaggedPhotos(undefined, undefined, controller.signal, 640)
+    fetchCloudinaryTaggedPhotos(undefined, undefined, controller.signal, {
+      marqueeCrop: true,
+    })
       .then((fetched) => {
         if (controller.signal.aborted) return;
         setPhotos(fetched.slice(0, MAX_MARQUEE_PHOTOS));
@@ -67,7 +101,7 @@ export default function MediaShowcaseCard() {
       });
 
     return () => controller.abort();
-  }, []);
+  }, [shouldLoad]);
 
   const { firstRow, secondRow, rowRepeat, firstDuration, secondDuration } =
     useMemo(() => {
@@ -112,6 +146,7 @@ export default function MediaShowcaseCard() {
 
   return (
     <button
+      ref={cardRef}
       type="button"
       onClick={() => triggerPixelTransition("/media")}
       aria-label="Media Showcase — Photos & Videos — Explore Media"
