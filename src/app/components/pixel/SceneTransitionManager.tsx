@@ -61,16 +61,6 @@ export const DEFAULT_ROUTE_SCENE_MAP: Record<string, SkyThemeKey> = {
   "/contact": "sunset-pink",   // Contact: Clouds 4 (Twilight Pink)
 };
 
-const ALL_THEME_KEYS: SkyThemeKey[] = [
-  "day-blue",
-  "afternoon",
-  "night-blue",
-  "sunset-pink",
-  "day-grey",
-  "afternoon-orange",
-  "afternoon-warm",
-  "night-purple",
-];
 
 function getThemeForPath(path: string): SkyThemeKey {
   if (path in DEFAULT_ROUTE_SCENE_MAP) {
@@ -235,6 +225,7 @@ export default function SceneTransitionManager({
   const initialTheme = getThemeForPath(pathname);
 
   const [activeTheme, setActiveTheme] = useState<SkyThemeKey>(initialTheme);
+  const [outgoingTheme, setOutgoingTheme] = useState<SkyThemeKey | null>(null);
   const [borderMode, setBorderMode] = useState<CardBorderMode>("crisp");
   const [isTransitioning, setIsTransitioning] = useState<boolean>(false);
   const [activeTransitionKind, setActiveTransitionKind] =
@@ -314,11 +305,13 @@ export default function SceneTransitionManager({
     }
 
     currentThemeRef.current = targetTheme;
+    setOutgoingTheme(fromTheme);
     setActiveTheme(targetTheme);
     setIsTransitioning(true);
 
     timerRef.current = setTimeout(() => {
       setIsTransitioning(false);
+      setOutgoingTheme(null);
       timerRef.current = null;
     }, 1400);
   }, []);
@@ -572,14 +565,22 @@ export default function SceneTransitionManager({
     setBorderMode,
   };
 
+  const mountedThemes = useMemo(
+    () =>
+      outgoingTheme && outgoingTheme !== activeTheme && !instantSkySwitch
+        ? [outgoingTheme, activeTheme]
+        : [activeTheme],
+    [outgoingTheme, activeTheme, instantSkySwitch]
+  );
+
   return (
     <SkyContext.Provider value={contextValue}>
       <div
         aria-hidden="true"
         className="fixed inset-0 -z-10 pointer-events-none select-none overflow-hidden"
       >
-        {/* All Sky Layers Persistently Mounted: Pure Slow Cross-Dissolve (snaps instantly while curtain is black) */}
-        {ALL_THEME_KEYS.map((themeKey) => {
+        {/* Mount only the active sky (plus outgoing sky during cross-dissolve) */}
+        {mountedThemes.map((themeKey) => {
           const isActive = themeKey === activeTheme;
 
           return (
