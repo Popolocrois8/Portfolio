@@ -51,11 +51,14 @@ export function useSkyTheme(): SkyContextValue {
 
 // Route to sky theme mapping for all pages
 export const DEFAULT_ROUTE_SCENE_MAP: Record<string, SkyThemeKey> = {
-  "/": "sunset-pink",            // Home: Clouds 4 (Afternoon Pink / Sunset)
-  "/about": "day-blue",          // About: Clouds 1 (Day Blue)
-  "/projects": "night-blue",     // Projects: Clouds 3 (Night Dark Blue)
-  "/skills": "afternoon-orange", // Skills: Clouds 6 (Afternoon Orange)
-  "/contact": "night-purple",    // Contact: Clouds 8 (Night Purple)
+  "/": "sunset-pink",          // Home: Clouds 4 (Twilight Pink)
+  "/about": "sunset-pink",     // About: Clouds 4 (Twilight Pink)
+  "/resume": "day-grey",       // Resume: Clouds 1 (Day Blue)
+  "/projects": "sunset-pink",  // Projects: Clouds 4 (Twilight Pink)
+  "/interests": "sunset-pink", // Interests: Clouds 4 (Twilight Pink)
+  "/media": "sunset-pink",     // Media: Clouds 4 (Twilight Pink)
+  "/skills": "sunset-pink",    // Skills: Clouds 4 (Twilight Pink)
+  "/contact": "sunset-pink",   // Contact: Clouds 4 (Twilight Pink)
 };
 
 const ALL_THEME_KEYS: SkyThemeKey[] = [
@@ -73,7 +76,7 @@ function getThemeForPath(path: string): SkyThemeKey {
   if (path in DEFAULT_ROUTE_SCENE_MAP) {
     return DEFAULT_ROUTE_SCENE_MAP[path];
   }
-  return path.startsWith("/projects") ? "night-blue" : "sunset-pink";
+  return "sunset-pink";
 }
 
 type CurtainPhase = "idle" | "covering" | "holding" | "opening";
@@ -92,12 +95,6 @@ interface CurtainColumnConfig {
 
 const CURTAIN_COL_COUNT = 10;
 const CURTAIN_HOLD_MS = 160;
-const REVEAL_CYCLE_THEMES: SkyThemeKey[] = [
-  "day-blue",
-  "afternoon-orange",
-  "sunset-pink",
-  "night-blue",
-];
 
 function randomBetween(min: number, max: number): number {
   return min + Math.random() * (max - min);
@@ -167,6 +164,24 @@ function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
 }
 
+function normalizePathname(path: string): string {
+  const withoutHash = path.split("#")[0] ?? "/";
+  const withoutQuery = withoutHash.split("?")[0] || "/";
+  return withoutQuery.length > 1 && withoutQuery.endsWith("/")
+    ? withoutQuery.slice(0, -1)
+    : withoutQuery;
+}
+
+interface ActiveTransitionState {
+  targetPathname: string;
+  holdDurationMs: number;
+  revealDurationMs: number;
+  coverDone: boolean;
+  holdElapsed: boolean;
+  routeCommitted: boolean;
+  openingStarted: boolean;
+}
+
 // Codrops-style directional wave pixel matrix (bottom->top or top->bottom with soft wave edge)
 function generatePixelGrid(
   width: number,
@@ -220,7 +235,7 @@ export default function SceneTransitionManager({
   const initialTheme = getThemeForPath(pathname);
 
   const [activeTheme, setActiveTheme] = useState<SkyThemeKey>(initialTheme);
-  const [borderMode, setBorderMode] = useState<CardBorderMode>("soft");
+  const [borderMode, setBorderMode] = useState<CardBorderMode>("crisp");
   const [isTransitioning, setIsTransitioning] = useState<boolean>(false);
   const [activeTransitionKind, setActiveTransitionKind] =
     useState<TransitionKind>("none");
@@ -241,9 +256,11 @@ export default function SceneTransitionManager({
   const nextPixelDirRef = useRef<PixelDirection>("up");
   const [reducedMotionFade, setReducedMotionFade] = useState<boolean>(false);
   const [instantSkySwitch, setInstantSkySwitch] = useState<boolean>(false);
-  const [revealKey, setRevealKey] = useState<number>(0);
 
   const curtainTimersRef = useRef<NodeJS.Timeout[]>([]);
+  const curtainRafsRef = useRef<number[]>([]);
+  const activeTransitionRef = useRef<ActiveTransitionState | null>(null);
+  const pathnameRef = useRef(pathname);
 
   const palette = useMemo(() => getBentoPalette(activeTheme), [activeTheme]);
 
@@ -252,6 +269,11 @@ export default function SceneTransitionManager({
       ({
         "--bento-bg-primary": palette.primary,
         "--bento-bg-secondary": palette.secondary,
+        "--bento-card-1": palette.cardColors[0],
+        "--bento-card-2": palette.cardColors[1],
+        "--bento-card-3": palette.cardColors[2],
+        "--bento-card-4": palette.cardColors[3],
+        "--bento-card-5": palette.cardColors[4],
         "--bento-surface": palette.surface,
         "--bento-border-soft": palette.softBorder,
         "--bento-border-crisp": palette.crispBorder,
@@ -339,7 +361,53 @@ export default function SceneTransitionManager({
       clearTimeout(t);
     }
     curtainTimersRef.current = [];
+    for (const id of curtainRafsRef.current) {
+      window.cancelAnimationFrame(id);
+    }
+    curtainRafsRef.current = [];
+    activeTransitionRef.current = null;
   }, []);
+
+  // Reveal only after the new route has committed and painted behind the black overlay
+  const beginOpeningPhase = useCallback((state: ActiveTransitionState) => {
+    if (activeTransitionRef.current !== state || state.openingStarted) return;
+    state.openingStarted = true;
+
+    const raf1 = window.requestAnimationFrame(() => {
+      const raf2 = window.requestAnimationFrame(() => {
+        if (activeTransitionRef.current !== state) return;
+        setCurtainPhase("opening");
+
+        const doneTimer = setTimeout(() => {
+          if (activeTransitionRef.current !== state) return;
+          activeTransitionRef.current = null;
+          setCurtainPhase("idle");
+          setActiveTransitionKind("none");
+          setReducedMotionFade(false);
+          setInstantSkySwitch(false);
+          curtainTimersRef.current = [];
+          curtainRafsRef.current = [];
+        }, state.revealDurationMs + 24);
+
+        curtainTimersRef.current.push(doneTimer);
+      });
+      curtainRafsRef.current.push(raf2);
+    });
+    curtainRafsRef.current.push(raf1);
+  }, []);
+
+  useEffect(() => {
+    pathnameRef.current = pathname;
+    const state = activeTransitionRef.current;
+    if (!state || state.routeCommitted) return;
+
+    if (normalizePathname(pathname) === state.targetPathname) {
+      state.routeCommitted = true;
+      if (state.coverDone && state.holdElapsed) {
+        beginOpeningPhase(state);
+      }
+    }
+  }, [pathname, beginOpeningPhase]);
 
   // Shared lifecycle coordinator for both page transition styles
   const runTransitionLifecycle = useCallback(
@@ -356,75 +424,72 @@ export default function SceneTransitionManager({
         typeof window !== "undefined" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-      const currentIdx = REVEAL_CYCLE_THEMES.indexOf(currentThemeRef.current);
-      const nextTheme =
-        REVEAL_CYCLE_THEMES[(currentIdx + 1) % REVEAL_CYCLE_THEMES.length];
+      const effectiveCoverMs = prefersReducedMotion ? 190 : coverDurationMs + 16;
+      const effectiveHoldMs = prefersReducedMotion ? 100 : holdDurationMs;
+      const effectiveRevealMs = prefersReducedMotion ? 190 : revealDurationMs;
 
-      const swapScene = () => {
+      const targetPathname = normalizePathname(targetPath);
+      const currentPathname = normalizePathname(pathnameRef.current);
+      const needsNavigation = targetPathname !== currentPathname;
+
+      // Prefetch during the cover animation so the route payload is ready at swap time
+      if (needsNavigation) {
+        router.prefetch(targetPath);
+      }
+
+      const transitionState: ActiveTransitionState = {
+        targetPathname,
+        holdDurationMs: effectiveHoldMs,
+        revealDurationMs: effectiveRevealMs,
+        coverDone: false,
+        holdElapsed: false,
+        routeCommitted: !needsNavigation,
+        openingStarted: false,
+      };
+      activeTransitionRef.current = transitionState;
+
+      setActiveTransitionKind(kind);
+      setReducedMotionFade(prefersReducedMotion);
+      setCurtainPhase("covering");
+
+      const coverTimer = setTimeout(() => {
+        if (activeTransitionRef.current !== transitionState) return;
+        transitionState.coverDone = true;
+        setCurtainPhase("holding");
+
         setInstantSkySwitch(true);
         if (timerRef.current) {
           clearTimeout(timerRef.current);
           timerRef.current = null;
         }
-        currentThemeRef.current = nextTheme;
-        setActiveTheme(nextTheme);
         setIsTransitioning(false);
 
-        router.push(targetPath);
-        setRevealKey((k) => k + 1);
-      };
-
-      setActiveTransitionKind(kind);
-
-      if (prefersReducedMotion) {
-        setReducedMotionFade(true);
-        setCurtainPhase("covering");
+        if (needsNavigation) {
+          router.push(targetPath);
+        }
 
         const holdTimer = setTimeout(() => {
-          setCurtainPhase("holding");
-          swapScene();
-        }, 190);
+          if (activeTransitionRef.current !== transitionState) return;
+          transitionState.holdElapsed = true;
+          if (transitionState.routeCommitted) {
+            beginOpeningPhase(transitionState);
+          }
+        }, effectiveHoldMs);
 
-        const openTimer = setTimeout(() => {
-          setCurtainPhase("opening");
-        }, 290);
+        // Safety fallback so a slow/redirected navigation never leaves the curtain stuck
+        const fallbackTimer = setTimeout(() => {
+          if (activeTransitionRef.current !== transitionState) return;
+          transitionState.holdElapsed = true;
+          transitionState.routeCommitted = true;
+          beginOpeningPhase(transitionState);
+        }, Math.max(effectiveHoldMs, 4000));
 
-        const doneTimer = setTimeout(() => {
-          setCurtainPhase("idle");
-          setActiveTransitionKind("none");
-          setReducedMotionFade(false);
-          setInstantSkySwitch(false);
-          curtainTimersRef.current = [];
-        }, 480);
+        curtainTimersRef.current.push(holdTimer, fallbackTimer);
+      }, effectiveCoverMs);
 
-        curtainTimersRef.current = [holdTimer, openTimer, doneTimer];
-        return;
-      }
-
-      setReducedMotionFade(false);
-      setCurtainPhase("covering");
-
-      const coverEnd = coverDurationMs + 16;
-      const holdTimer = setTimeout(() => {
-        setCurtainPhase("holding");
-        swapScene();
-      }, coverEnd);
-
-      const openStart = coverEnd + holdDurationMs;
-      const openTimer = setTimeout(() => {
-        setCurtainPhase("opening");
-      }, openStart);
-
-      const doneTimer = setTimeout(() => {
-        setCurtainPhase("idle");
-        setActiveTransitionKind("none");
-        setInstantSkySwitch(false);
-        curtainTimersRef.current = [];
-      }, openStart + revealDurationMs + 24);
-
-      curtainTimersRef.current = [holdTimer, openTimer, doneTimer];
+      curtainTimersRef.current = [coverTimer];
     },
-    [clearCurtainTimers, router]
+    [beginOpeningPhase, clearCurtainTimers, router]
   );
 
   // Transition A: 10-column opposing-bars Curtain (Top & Bottom per column close -> Hold -> Part Up & Down)
@@ -520,15 +585,13 @@ export default function SceneTransitionManager({
           return (
             <div
               key={themeKey}
-              className={`fixed inset-0 ${
-                instantSkySwitch
-                  ? "transition-none"
-                  : "transition-opacity duration-[1400ms] ease-in-out"
-              } will-change-[opacity] ${
-                isActive
+              className={`fixed inset-0 ${instantSkySwitch
+                ? "transition-none"
+                : "transition-opacity duration-[1400ms] ease-in-out"
+                } will-change-[opacity] ${isActive
                   ? "opacity-100 z-0"
                   : "opacity-0 -z-10 pointer-events-none"
-              }`}
+                }`}
             >
               <ParallaxSky theme={themeKey} className="absolute inset-0" />
             </div>
@@ -537,12 +600,10 @@ export default function SceneTransitionManager({
       </div>
 
       <div
-        className={`relative flex-1 flex flex-col ${
-          isRevealing ? "overflow-hidden" : ""
-        }`}
+        className={`relative flex-1 flex flex-col ${isRevealing ? "overflow-hidden" : ""
+          }`}
       >
         <div
-          key={revealKey}
           data-border-mode={borderMode}
           style={{
             ...(themeCssVars as CSSProperties),
@@ -550,31 +611,30 @@ export default function SceneTransitionManager({
               ? curtainPhase === "covering"
                 ? { animationDuration: `${pixelMotionDuration.cover}ms` }
                 : curtainPhase === "holding"
-                ? {
+                  ? {
                     transform:
                       pixelDirection === "up"
                         ? "translate3d(0, 64px, 0)"
                         : "translate3d(0, -64px, 0)",
                     opacity: 0.35,
                   }
-                : curtainPhase === "opening"
-                ? { animationDuration: `${pixelMotionDuration.reveal}ms` }
-                : undefined
+                  : curtainPhase === "opening"
+                    ? { animationDuration: `${pixelMotionDuration.reveal}ms` }
+                    : undefined
               : undefined),
           }}
-          className={`flex-1 flex flex-col will-change-[transform,opacity] ${
-            activeTransitionKind === "pixel" && !reducedMotionFade
-              ? curtainPhase === "covering"
-                ? pixelDirection === "up"
-                  ? "animate-page-out-up"
-                  : "animate-page-out-down"
-                : curtainPhase === "opening"
+          className={`flex-1 flex flex-col will-change-[transform,opacity] ${activeTransitionKind === "pixel" && !reducedMotionFade
+            ? curtainPhase === "covering"
+              ? pixelDirection === "up"
+                ? "animate-page-out-up"
+                : "animate-page-out-down"
+              : curtainPhase === "opening"
                 ? pixelDirection === "up"
                   ? "animate-page-in-up"
                   : "animate-page-in-down"
                 : ""
-              : ""
-          }`}
+            : ""
+            }`}
         >
           {children}
         </div>
@@ -585,13 +645,12 @@ export default function SceneTransitionManager({
         (reducedMotionFade ? (
           <div
             aria-hidden="true"
-            className={`fixed inset-0 z-[9999] bg-black pointer-events-auto ${
-              curtainPhase === "covering"
-                ? "animate-curtain-fade-in"
-                : curtainPhase === "opening"
+            className={`fixed inset-0 z-[9999] bg-black pointer-events-auto ${curtainPhase === "covering"
+              ? "animate-curtain-fade-in"
+              : curtainPhase === "opening"
                 ? "animate-curtain-fade-out"
                 : "opacity-100"
-            }`}
+              }`}
           />
         ) : activeTransitionKind === "pixel" ? (
           <div
@@ -607,19 +666,18 @@ export default function SceneTransitionManager({
                 curtainPhase === "covering"
                   ? "animate-pixel-cell-in"
                   : curtainPhase === "opening"
-                  ? "animate-pixel-cell-out"
-                  : "";
+                    ? "animate-pixel-cell-out"
+                    : "";
 
               const cellStyle: CSSProperties =
                 curtainPhase === "holding"
                   ? { opacity: 1, transform: "scale(1)" }
                   : {
-                      animationDelay: `${
-                        curtainPhase === "covering"
-                          ? cell.coverDelay
-                          : cell.revealDelay
+                    animationDelay: `${curtainPhase === "covering"
+                      ? cell.coverDelay
+                      : cell.revealDelay
                       }ms`,
-                    };
+                  };
 
               return (
                 <div
@@ -640,26 +698,26 @@ export default function SceneTransitionManager({
                 curtainPhase === "covering"
                   ? "animate-rect-drop-in"
                   : curtainPhase === "opening"
-                  ? "animate-rect-lift-out"
-                  : "";
+                    ? "animate-rect-lift-out"
+                    : "";
 
               const bottomClass =
                 curtainPhase === "covering"
                   ? "animate-rect-rise-in"
                   : curtainPhase === "opening"
-                  ? "animate-rect-drop-out"
-                  : "";
+                    ? "animate-rect-drop-out"
+                    : "";
 
               const topStyle: CSSProperties = {
                 height: `calc(${col.splitPct}% + 3px)`,
                 ...(curtainPhase === "holding"
                   ? { transform: "translate3d(0, 0%, 0)" }
                   : curtainPhase === "covering"
-                  ? {
+                    ? {
                       animationDelay: `${col.coverTopDelay}ms`,
                       animationDuration: `${col.coverTopDuration}ms`,
                     }
-                  : {
+                    : {
                       animationDelay: `${col.revealTopDelay}ms`,
                       animationDuration: `${col.revealTopDuration}ms`,
                     }),
@@ -670,11 +728,11 @@ export default function SceneTransitionManager({
                 ...(curtainPhase === "holding"
                   ? { transform: "translate3d(0, 0%, 0)" }
                   : curtainPhase === "covering"
-                  ? {
+                    ? {
                       animationDelay: `${col.coverBottomDelay}ms`,
                       animationDuration: `${col.coverBottomDuration}ms`,
                     }
-                  : {
+                    : {
                       animationDelay: `${col.revealBottomDelay}ms`,
                       animationDuration: `${col.revealBottomDuration}ms`,
                     }),
