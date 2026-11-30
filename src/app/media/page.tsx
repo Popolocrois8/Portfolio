@@ -37,7 +37,7 @@ const SKELETON_ROWS = [
 
 export default function MediaPage() {
   const { activeTheme, triggerPixelTransition } = useSkyTheme();
-  const [activeFilter, setActiveFilter] = useState<MediaFilter>("photo");
+  const [activeFilter, setActiveFilter] = useState<MediaFilter>("video");
   const [items, setItems] = useState<ArchiveMediaEntry[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -54,11 +54,11 @@ export default function MediaPage() {
         setItems(fetched);
         setErrorMessage(null);
 
-        // If no photos are tagged yet but videos exist, switch straight to Videos
+        // If no videos are tagged yet but photos exist, fall back to Photos
         const hasPhotos = fetched.some((item) => item.kind === "photo");
         const hasVideos = fetched.some((item) => item.kind === "video");
-        if (!hasPhotos && hasVideos) {
-          setActiveFilter((prev) => (prev === "photo" ? "video" : prev));
+        if (!hasVideos && hasPhotos) {
+          setActiveFilter((prev) => (prev === "video" ? "photo" : prev));
         }
       })
       .catch((err) => {
