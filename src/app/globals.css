@@ -420,7 +420,9 @@
 
   /*typography stuff*/
   --font-pixel: var(--font-pixel), monospace;
-  --font-body: var(--font-body), system-ui, sans-serif;
+  --font-display: var(--font-display), Georgia, "Times New Roman", serif;
+  --font-body: "Satoshi", system-ui, -apple-system, sans-serif;
+  --font-sans: var(--font-body);
 
   --shadow-pixel: 4px 4px 0px hsl(225 30% 5%);
 }
@@ -453,6 +455,19 @@ body {
   background: var(--color-bg-deep);
   color: var(--color-text-primary);
   font-family: var(--font-body);
+}
+
+@layer base {
+  h1:not(.font-pixel),
+  h2:not(.font-pixel),
+  h3:not(.font-pixel) {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
 }
 
 /* ==========================================================================
