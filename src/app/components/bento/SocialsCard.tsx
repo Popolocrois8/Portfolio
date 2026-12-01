@@ -226,7 +226,7 @@ export default function SocialsCard() {
           </svg>
         </span>
         <span className="select-all font-mono text-xs font-medium text-[var(--bento-text)] sm:text-sm transition-colors duration-700">
-          manqeem88@gmail.com
+          aimanqeem88@gmail.com
         </span>
       </div>
     </div>
